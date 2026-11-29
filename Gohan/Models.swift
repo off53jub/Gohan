@@ -37,6 +37,8 @@ final class Place {
     /// ネットで調べた、このお店の料理の名前（看板メニュー。はじめて来たときに 1 回だけ調べる。2026-11-26 案10）
     var menuNames: [String] = []
     var menuCheckedAt: Date?
+    /// 「行ってみたい」のお店に行けたあと、また行きたいかを決めた（決めたら「行けました」を出さない。2026-11-29）
+    var wishSettled: Bool = false
 
     /// Google から取ってきたお店（見つけ直して置きかえる対象）
     var fromGoogle: Bool { category.hasPrefix("google:") }
@@ -77,6 +79,66 @@ final class Place {
                                distance: 0, visited: true, phone: phone, url: url)
         c.googleID = googleID
         return c
+    }
+}
+
+/// お店の印（2026-11-29）
+/// - また行きたい（♥・赤）: 行ったことのあるお店だけに付く
+/// - 行ってみたい（旗・藍）: まだ行っていないお店だけに付く
+/// 1 軒に付く印は、行ったかどうかで決まる 1 つだけ。行ってみたいお店に行けたら、
+/// また行きたいかを本人が決めるまで「行けました」を出す（勝手にハートにはしない）。
+enum WishMark: Equatable { case again, toTry, none }
+
+extension Place {
+    var mark: WishMark {
+        // 前は行ってみたいのお店にもハートを付けていたので、まだ行っていないお店のハートは「行ってみたい」と読む
+        if notYet { return wantToTry || wantAgain ? .toTry : .none }
+        return wantAgain ? .again : .none
+    }
+
+    /// また行きたい・行ってみたいの、どちらかの印がある
+    var wanted: Bool { mark != .none }
+
+    /// 行ってみたいお店に行けた（また行きたいかを、まだ決めていない）
+    var wishCameTrue: Bool { wantToTry && !notYet && !wantAgain && !wishSettled }
+
+    /// また行きたい（ハート）を付ける・外す
+    func setAgain(_ on: Bool) {
+        wantAgain = on
+        if wantToTry { wishSettled = true }
+    }
+
+    func toggleAgain() { setAgain(!wantAgain) }
+
+    /// 行ってみたい（旗）を付ける・外す（まだ行っていないお店）
+    func toggleToTry() {
+        if mark == .toTry {
+            wantToTry = false
+            wantAgain = false
+        } else {
+            wantToTry = true
+            wishSettled = false
+        }
+    }
+
+    /// 保存したいお店に印を付ける（まだ行っていなければ行ってみたい、行ったことがあればまた行きたい）
+    @discardableResult
+    func markWish(source: String) -> WishMark {
+        if notYet {
+            wantToTry = true
+            wantAgain = false
+            wishSettled = false
+            if savedFrom.isEmpty { savedFrom = source }
+        } else {
+            wantAgain = true
+        }
+        return mark
+    }
+
+    /// 行ってみたいお店に行けたあと「また行きたい？」に答える
+    func settleWish(again: Bool) {
+        wantAgain = again
+        wishSettled = true
     }
 }
 

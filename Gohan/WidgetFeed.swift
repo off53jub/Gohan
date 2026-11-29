@@ -39,7 +39,9 @@ enum WidgetFeed {
                 feed.memory = .init(title: meal.title, date: meal.date, mealID: meal.id.uuidString, image: imageName)
             }
         }
+        // 小窓は「また行きたい」（行ったお店）だけ。行ってみたいのお店は入れない（2026-11-29）
         let wants = ((try? context.fetch(FetchDescriptor<Place>(predicate: #Predicate { $0.wantAgain }))) ?? [])
+            .filter { $0.mark == .again }
         if let key = want(wants.map { ($0.key, $0.lastVisit) }), let place = wants.first(where: { $0.key == key }) {
             let detail = place.nextWish.isEmpty ? place.lastVisit.map { "前に来たのは \($0.formatted(.dateTime.year().month().day()))" } ?? "" : "つぎは \(place.nextWish)"
             feed.want = .init(name: place.name, detail: detail, key: place.key)

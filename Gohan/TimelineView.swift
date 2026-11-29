@@ -394,14 +394,14 @@ struct MealCard: View {
     }
 
     private func toggleWant(_ place: Place) {
-        place.wantAgain.toggle()
+        place.toggleAgain()
         try? context.save()
     }
 
     /// 写真を2回たたくとハート（便40）
     private func doubleTap() {
         guard let place = meal.place else { return }
-        if !place.wantAgain { place.wantAgain = true; try? context.save() }
+        if !place.wantAgain { place.setAgain(true); try? context.save() }
         withAnimation(.spring(duration: 0.25)) { heartBurst = true }
         Task {
             try? await Task.sleep(for: .milliseconds(700))

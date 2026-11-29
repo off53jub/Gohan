@@ -969,8 +969,8 @@ final class Scanner {
     /// また行きたいお店が、まだマップにあるか（30 日に1回・1回に 5 軒まで。便47）
     private func checkClosed(context: ModelContext) async {
         guard Net.shared.online else { return }
-        let places = ((try? context.fetch(FetchDescriptor<Place>(predicate: #Predicate { $0.wantAgain }))) ?? [])
-            .filter { ($0.closedCheckedAt ?? .distantPast).timeIntervalSinceNow < -30 * 86_400 }
+        let places = ((try? context.fetch(FetchDescriptor<Place>(predicate: #Predicate { $0.wantAgain || $0.wantToTry }))) ?? [])
+            .filter { $0.wanted && ($0.closedCheckedAt ?? .distantPast).timeIntervalSinceNow < -30 * 86_400 }
         for place in places.prefix(5) {
             if let there = await PlaceFinder.stillThere(name: place.name, latitude: place.latitude, longitude: place.longitude) {
                 place.maybeClosed = !there
@@ -986,7 +986,9 @@ final class Scanner {
             LocationWatch.shared.updateFences([], near: nil)
             return
         }
-        let places = (try? context.fetch(FetchDescriptor<Place>(predicate: #Predicate { $0.wantAgain }))) ?? []
+        // また行きたい・行ってみたいの両方（行ってみたいだけ付けたお店も知らせる。2026-11-29）
+        let places = ((try? context.fetch(FetchDescriptor<Place>(predicate: #Predicate { $0.wantAgain || $0.wantToTry }))) ?? [])
+            .filter(\.wanted)
         let f = DateFormatter()
         f.locale = Locale(identifier: "ja_JP")
         f.dateFormat = "M月d日"
