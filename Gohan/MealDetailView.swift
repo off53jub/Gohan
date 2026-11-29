@@ -24,7 +24,11 @@ struct MealDetailView: View {
                     header
                     chips
                     if let place = meal.place {
-                        WantBigButton(place: place)
+                        if place.wishCameTrue {
+                            WishCameTrueCard(place: place)
+                        } else {
+                            WantBigButton(place: place)
+                        }
                     }
                     if !meal.reason.isEmpty {
                         Label(meal.reason, systemImage: "checkmark")
@@ -275,7 +279,7 @@ struct WantBigButton: View {
 
     var body: some View {
         Button {
-            place.wantAgain.toggle()
+            place.toggleAgain()
             try? context.save()
             bump.toggle()
         } label: {

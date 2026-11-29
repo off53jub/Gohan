@@ -141,6 +141,31 @@ struct HeartButton: View {
     }
 }
 
+/// 行ってみたい（旗。まだ行っていないお店に付ける。ハートと見分けるため藍色。2026-11-29）
+struct WishButton: View {
+    let on: Bool
+    var size: CGFloat = 22
+    let toggle: () -> Void
+    @State private var bump = false
+
+    var body: some View {
+        Button {
+            toggle()
+            bump.toggle()
+        } label: {
+            Image(systemName: on ? "flag.fill" : "flag")
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(on ? Ink.ai : Ink.hai)
+                .symbolEffect(.bounce, value: bump)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.impact(weight: .light), trigger: bump)
+        .accessibilityLabel(on ? "行ってみたい（オン）" : "行ってみたい（オフ）")
+    }
+}
+
 /// 区切りの細い線（月の見出しの下に引く）
 struct Tokusa: View {
     var body: some View {

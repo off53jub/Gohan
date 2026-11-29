@@ -16,15 +16,16 @@ struct WantView: View {
     @State private var locating = false
 
     enum Sort: String, CaseIterable { case near = "近い順", away = "ごぶさた順", genre = "ジャンル" }
-    enum Filter: String, CaseIterable { case all = "すべて", close = "近く", cafe = "カフェ", been = "行ったことがある", notYet = "行ってみたい" }
+    enum Filter: String, CaseIterable { case all = "すべて", close = "近く", cafe = "カフェ", been = "また行きたい", notYet = "行ってみたい" }
 
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    ForEach(cameTrue) { WishCameTrueCard(place: $0) }
                     if let pick = todayPick {
                         TodayPickCard(place: pick, distance: distance(pick)) { path.append(pick) }
-                    } else if here == nil, !places.isEmpty {
+                    } else if here == nil, !wanted.isEmpty {
                         Button(locating ? "いまいる所を調べています…" : "いまいる所から、今日の1軒を選ぶ") { Task { await locate() } }
                             .buttonStyle(InkButtonStyle(filled: false))
                             .disabled(locating)
@@ -33,6 +34,7 @@ struct WantView: View {
                         ForEach(Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
+                    MarkLegend()
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(Filter.allCases, id: \.self) { f in
@@ -45,9 +47,9 @@ struct WantView: View {
                     ForEach(shown) { place in
                         WantRow(place: place, distance: distance(place)) { path.append(place) }
                     }
-                    if places.isEmpty {
-                        EmptyArt(title: "また行きたいお店はまだありません",
-                                 message: "記録のハートを押すか、右上の「＋」で行ってみたいお店を足せます。")
+                    if wanted.isEmpty && cameTrue.isEmpty {
+                        EmptyArt(title: "印を付けたお店はまだありません",
+                                 message: "行ったお店は記録のハートで「また行きたい」に。まだ行っていないお店は、右上の「＋」・ほかのアプリの共有ボタン・地図でお店をタップして「行ってみたい」に入れられます。")
                     }
                     // 行き先は path に積む（中身を直接書く行き先だと、一覧の中のお店を開いたときに
                     // 画面が開き直しをくり返した。2026-11-28）
@@ -99,10 +101,16 @@ struct WantView: View {
         place.lastVisit.map { -$0.timeIntervalSinceNow / 86_400 }
     }
 
+    /// 印のあるお店（また行きたい・行ってみたい）
+    private var wanted: [Place] { places.filter(\.wanted) }
+
+    /// 行ってみたいお店に行けて、また行きたいかをまだ決めていないお店
+    private var cameTrue: [Place] { places.filter(\.wishCameTrue) }
+
     /// 近いほど・ごぶさたなほど上（便42）
     private var todayPick: Place? {
         guard here != nil else { return nil }
-        return places
+        return wanted
             .filter { !$0.maybeClosed && (distance($0) ?? .infinity) < 20_000 }
             .max { a, b in
                 Matcher.pickScore(distance: distance(a), daysSince: daysSince(a), notYet: a.notYet)
@@ -111,13 +119,13 @@ struct WantView: View {
     }
 
     private var shown: [Place] {
-        let filtered = places.filter { p in
+        let filtered = wanted.filter { p in
             switch filter {
             case .all: true
             case .close: (distance(p) ?? .infinity) <= 2_000
             case .cafe: ["カフェ", "スイーツ", "パン"].contains(p.mainGenre)
-            case .been: !p.notYet
-            case .notYet: p.notYet
+            case .been: p.mark == .again
+            case .notYet: p.mark == .toTry
             }
         }
         switch sort {
@@ -196,10 +204,13 @@ struct WantRow: View {
     var body: some View {
         HStack(spacing: 12) {
             if place.notYet {
-                Text("これから")
-                    .font(.caption.bold()).foregroundStyle(Ink.hai)
-                    .frame(width: 68, height: 68)
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.hai, style: StrokeStyle(lineWidth: 2, dash: [5, 4])))
+                VStack(spacing: 4) {
+                    Image(systemName: "flag.fill").font(.title3)
+                    Text("これから").font(.caption.bold())
+                }
+                .foregroundStyle(Ink.ai)
+                .frame(width: 68, height: 68)
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.ai, style: StrokeStyle(lineWidth: 2, dash: [5, 4])))
             } else {
                 PhotoThumb(id: place.visibleMeals.first?.photoIDs.first, side: 68)
             }
@@ -297,15 +308,29 @@ struct PlaceDetailView: View {
                             if place.fromGoogle { GoogleCredit() }
                         }
                         Spacer()
-                        HeartButton(on: place.wantAgain, size: 24) {
-                            place.wantAgain.toggle()
-                            try? context.save()
+                        // まだ行っていないお店は旗（行ってみたい）、行ったお店はハート（また行きたい）
+                        if place.notYet {
+                            WishButton(on: place.mark == .toTry, size: 24) {
+                                place.toggleToTry()
+                                try? context.save()
+                            }
+                            .overlay(Circle().strokeBorder(place.mark == .toTry ? Ink.ai : Ink.line, lineWidth: 2))
+                        } else {
+                            HeartButton(on: place.wantAgain, size: 24) {
+                                place.toggleAgain()
+                                try? context.save()
+                            }
+                            .overlay(Circle().strokeBorder(place.wantAgain ? Ink.aka : Ink.line, lineWidth: 2))
                         }
-                        .overlay(Circle().strokeBorder(place.wantAgain ? Ink.aka : Ink.line, lineWidth: 2))
                     }
                     if place.maybeClosed {
                         Label("マップで見つからなくなりました。閉店したかもしれません。", systemImage: "exclamationmark.circle")
                             .font(.footnote).foregroundStyle(Ink.aka)
+                    }
+                    if place.wishCameTrue { WishCameTrueCard(place: place) }
+                    if place.mark == .toTry {
+                        Label(wishSavedText, systemImage: "flag.fill")
+                            .font(.footnote).foregroundStyle(Ink.ai)
                     }
                     stamps
                     dishesEaten
@@ -339,6 +364,12 @@ struct PlaceDetailView: View {
                 place.phone = phone
             }
         }
+    }
+
+    private var wishSavedText: String {
+        let day = place.firstVisit.formatted(.dateTime.year().month().day())
+        let from = place.savedFrom.isEmpty ? "" : "（\(place.savedFrom)から）"
+        return "行ってみたいお店。\(day) に保存\(from)"
     }
 
     /// 来た日のはんこ（デ5）
@@ -455,6 +486,8 @@ struct MapPin: Identifiable, Equatable {
     let photo: String?
     let want: Bool
     let latest: Date
+    /// 行ってみたい（まだ行っていない）お店
+    var toTry = false
 
     /// 一度に地図へ載せるピンの数（多すぎると地図の出入りがカクつく）
     static let limit = 150
@@ -480,8 +513,12 @@ struct MapPin: Identifiable, Equatable {
 struct PlacesMapView: View {
     @Environment(\.modelContext) private var context
     @Query private var places: [Place]
-    @State private var onlyWant = false
+    @State private var show = Show.all
     @State private var selected: Place?
+    /// 地図の上でタップしたお店（Apple のマップのお店）
+    @State private var feature: MapFeature?
+    @State private var tapped: TappedSpot?
+    @State private var adding = false
     @State private var partner = PartnerStore.shared
     @State private var showTogether = false
     /// 作っておいたピン（画面に出入りするたびに作り直さない）
@@ -492,13 +529,22 @@ struct PlacesMapView: View {
 
     var body: some View {
         NavigationStack {
-            Map {
+            Map(selection: $feature) {
                 ForEach(MapPin.visible(pins, center: center, span: span)) { pin in
                     Annotation(pin.name, coordinate: CLLocationCoordinate2D(latitude: pin.latitude, longitude: pin.longitude)) {
                         Button { open(pin) } label: {
-                            PhotoThumb(id: pin.photo, side: 40, circle: true)
-                                .overlay(Circle().strokeBorder(pin.want ? Ink.aka : Color.white, lineWidth: 3))
-                                .shadow(radius: 2)
+                            Group {
+                                if pin.toTry {
+                                    // 行ってみたい: 写真が無いので旗
+                                    Image(systemName: "flag.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(Ink.onAi)
+                                        .frame(width: 40, height: 40).background(Ink.ai, in: Circle())
+                                        .overlay(Circle().strokeBorder(Color.white, lineWidth: 3))
+                                } else {
+                                    PhotoThumb(id: pin.photo, side: 40, circle: true)
+                                        .overlay(Circle().strokeBorder(pin.want ? Ink.aka : Color.white, lineWidth: 3))
+                                }
+                            }
+                            .shadow(radius: 2)
                         }
                         .accessibilityLabel(pin.name)
                     }
@@ -516,9 +562,8 @@ struct PlacesMapView: View {
             }
             .safeAreaInset(edge: .top) {
                 HStack {
-                    Picker("表示", selection: $onlyWant) {
-                        Text("すべて").tag(false)
-                        Text("また行きたい").tag(true)
+                    Picker("表示", selection: $show) {
+                        ForEach(Show.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     if partner.book != nil {
@@ -531,37 +576,62 @@ struct PlacesMapView: View {
             }
             .navigationTitle("地図")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { adding = true } label: { Image(systemName: "plus").accessibilityLabel("行ってみたいお店を足す") }
+                }
+            }
+            .onChange(of: feature) { _, f in
+                // 地図のお店をタップしたら、行ってみたいに入れられる
+                guard let f else { return }
+                feature = nil
+                guard f.kind == .pointOfInterest, let name = f.title, !name.isEmpty else { return }
+                tapped = TappedSpot(name: name, latitude: f.coordinate.latitude, longitude: f.coordinate.longitude)
+            }
+            .sheet(item: $tapped, onDismiss: refresh) { WishFromMapView(spot: $0) }
+            .sheet(isPresented: $adding, onDismiss: refresh) { AddWishView() }
             .navigationDestination(item: $selected) { PlaceDetailView(place: $0) }
             .navigationDestination(for: Meal.self) { MealDetailView(meal: $0) }
             .navigationDestination(for: Place.self) { PlaceDetailView(place: $0) }
-            .task(id: onlyWant) { rebuildIfChanged() }
+            .task(id: show) { rebuildIfChanged() }
         }
     }
 
+    enum Show: String, CaseIterable { case all = "すべて", again = "また行きたい", toTry = "行ってみたい" }
+
     private func open(_ pin: MapPin) {
         selected = places.first { $0.key == pin.id }
+    }
+
+    /// 印を付け直したあと、ピンを作り直す
+    private func refresh() {
+        builtFor = nil
+        rebuildIfChanged()
     }
 
     /// 記録が変わったときだけ、ピンを作り直す（数を数えるだけなら軽い）
     private func rebuildIfChanged() {
         let meals = (try? context.fetchCount(FetchDescriptor<Meal>(predicate: #Predicate { !$0.hidden }))) ?? -1
         let wants = (try? context.fetchCount(FetchDescriptor<Place>(predicate: #Predicate { $0.wantAgain }))) ?? -1
-        let stamp = "\(places.count)-\(meals)-\(wants)-\(onlyWant)"
+        let tries = (try? context.fetchCount(FetchDescriptor<Place>(predicate: #Predicate { $0.wantToTry }))) ?? -1
+        let stamp = "\(places.count)-\(meals)-\(wants)-\(tries)-\(show)"
         if stamp == builtFor { return }
         builtFor = stamp
         var made: [MapPin] = []
         made.reserveCapacity(places.count)
         for place in places {
-            if onlyWant && !place.wantAgain { continue }
+            let mark = place.mark
+            if show == .again && mark != .again { continue }
+            if show == .toTry && mark != .toTry { continue }
             // 並べ替えずに、いちばん新しい食事だけを探す
             var latest: Meal?
             for meal in place.meals where !meal.hidden {
                 if latest == nil || meal.date > latest!.date { latest = meal }
             }
-            guard latest != nil || place.wantAgain || place.wantToTry else { continue }
+            guard latest != nil || mark != .none else { continue }
             made.append(MapPin(id: place.key, name: place.name, latitude: place.latitude, longitude: place.longitude,
-                               photo: latest?.photoIDs.first, want: place.wantAgain,
-                               latest: latest?.date ?? place.firstVisit))
+                               photo: latest?.photoIDs.first, want: mark == .again,
+                               latest: latest?.date ?? place.firstVisit, toTry: mark == .toTry))
         }
         if made != pins { pins = made }
     }
@@ -646,11 +716,8 @@ struct AddWishView: View {
 
     private func save(_ c: PlaceCandidate) {
         let place = PlaceBook.place(for: c, date: Date(), context: context)
-        place.wantAgain = true
-        if place.notYet {
-            place.wantToTry = true
-            place.savedFrom = source
-        }
+        // まだ行っていなければ「行ってみたい」、もう行ったお店なら「また行きたい」
+        place.markWish(source: source)
         try? context.save()
         dismiss()
     }
@@ -738,5 +805,139 @@ enum WishReader {
         guard let name = json?["name"], !name.isEmpty else { return nil }
         let area = json?["area"] ?? ""
         return area.isEmpty ? name : "\(name) \(area)"
+    }
+}
+
+
+/// ♥ と 旗 の見分け（また行きたい一覧の上に出す）
+struct MarkLegend: View {
+    var body: some View {
+        HStack(spacing: 14) {
+            Label("また行きたい（行ったお店）", systemImage: "heart.fill").foregroundStyle(Ink.aka)
+            Label("行ってみたい（まだのお店）", systemImage: "flag.fill").foregroundStyle(Ink.ai)
+        }
+        .font(.caption)
+        .labelStyle(.titleAndIcon)
+    }
+}
+
+/// 行ってみたいお店に行けた → また行きたい？（2026-11-29）
+struct WishCameTrueCard: View {
+    @Bindable var place: Place
+    @Environment(\.modelContext) private var context
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("行ってみたかったお店に行けました", systemImage: "flag.checkered")
+                .font(.subheadline.bold()).foregroundStyle(Ink.ai)
+            Text("\(place.name)。また行きたいですか？").font(.footnote).foregroundStyle(Ink.sumi)
+            HStack(spacing: 10) {
+                Button { settle(true) } label: { Label("また行きたい", systemImage: "heart.fill") }
+                    .buttonStyle(InkButtonStyle())
+                Button("もういいかな") { settle(false) }
+                    .buttonStyle(InkButtonStyle(filled: false))
+            }
+            .labelStyle(.titleAndIcon)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card(radius: 16)
+    }
+
+    private func settle(_ again: Bool) {
+        withAnimation { place.settleWish(again: again) }
+        try? context.save()
+    }
+}
+
+/// 地図でタップしたお店
+struct TappedSpot: Identifiable {
+    let id = UUID()
+    let name: String
+    let latitude: Double
+    let longitude: Double
+
+    /// 見つからなかったときに使う、名前と位置だけの候補
+    var candidate: PlaceCandidate {
+        PlaceCandidate(name: name, address: "", category: "", latitude: latitude, longitude: longitude, distance: 0)
+    }
+
+    /// 地図の検索の結果から、タップしたお店をえらぶ（同じ名前で 150m 以内。無ければ nil）
+    static func pick(_ results: [PlaceCandidate], for spot: TappedSpot) -> PlaceCandidate? {
+        let name = Matcher.normalize(spot.name)
+        return results.first {
+            Matcher.normalize($0.name) == name
+                && Matcher.distance($0.latitude, $0.longitude, spot.latitude, spot.longitude) <= 150
+        }
+    }
+}
+
+/// 地図でタップしたお店に印を付ける（行ったことがなければ 行ってみたい、あれば また行きたい）
+struct WishFromMapView: View {
+    let spot: TappedSpot
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @State private var candidate: PlaceCandidate?
+    @State private var known: Place?
+    @State private var looking = true
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(spot.name).font(.brush(22, relativeTo: .title2)).foregroundStyle(Ink.ai)
+                if let address = candidate?.address, !address.isEmpty {
+                    Text(address).font(.footnote).foregroundStyle(Ink.hai)
+                }
+                if looking {
+                    ProgressView()
+                } else if let known, !known.notYet {
+                    Text("前に \(known.visibleMeals.count) 回来ています").font(.footnote).foregroundStyle(Ink.hai)
+                    Button {
+                        known.toggleAgain()
+                        try? context.save()
+                    } label: {
+                        Label(known.wantAgain ? "また行きたいに入っています" : "また行きたいに入れる",
+                              systemImage: known.wantAgain ? "heart.fill" : "heart")
+                    }
+                    .buttonStyle(InkButtonStyle(filled: !known.wantAgain))
+                } else {
+                    let on = known?.mark == .toTry
+                    Button { toggleWish() } label: {
+                        Label(on ? "行ってみたいに入っています" : "行ってみたいに入れる", systemImage: on ? "flag.fill" : "flag")
+                    }
+                    .buttonStyle(InkButtonStyle(filled: !on))
+                    if on {
+                        Text("もう一度押すと外します").font(.caption).foregroundStyle(Ink.hai)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Ink.ground)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
+            .task { await look() }
+        }
+        .presentationDetents([.height(280), .medium])
+    }
+
+    /// 地図の検索で住所・電話などをそろえ、もう記録にあるお店かを見る
+    private func look() async {
+        let results = await PlaceFinder.search(spot.name, latitude: spot.latitude, longitude: spot.longitude, radius: 300)
+        let c = TappedSpot.pick(results, for: spot) ?? spot.candidate
+        candidate = c
+        known = PlaceBook.existing(for: c, context: context)
+        looking = false
+    }
+
+    private func toggleWish() {
+        if let known, known.mark == .toTry {
+            known.toggleToTry()
+        } else {
+            let place = known ?? PlaceBook.place(for: candidate ?? spot.candidate, date: Date(), context: context)
+            place.markWish(source: "地図")
+            known = place
+        }
+        try? context.save()
     }
 }
