@@ -51,9 +51,12 @@ def call(method: str, path: str, json: dict | None = None, **params):
 def api_dev_certs() -> list[dict]:
     rows = call("GET", "/v1/certificates", limit=200,
                 **{"fields[certificates]": "certificateType,displayName,expirationDate,serialNumber"}).get("data", [])
+    # 2026-12-12 作り置きの証明書（ワークフローが KEEP_CERT_SERIAL に入れる）は片づけの対象にしない
+    keep = os.environ.get("KEEP_CERT_SERIAL", "").strip().upper().lstrip("0")
     return [c for c in rows
             if c["attributes"].get("certificateType") in ("DEVELOPMENT", "IOS_DEVELOPMENT")
-            and c["attributes"].get("displayName") == API_MADE]
+            and c["attributes"].get("displayName") == API_MADE
+            and not (keep and (c["attributes"].get("serialNumber") or "").upper().lstrip("0") == keep)]
 
 
 def made_at(cert: dict) -> datetime.datetime | None:
