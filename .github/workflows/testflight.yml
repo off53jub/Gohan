@@ -96,6 +96,42 @@ jobs:
             echo "ASC_UNUSABLE=true" >> "$GITHUB_ENV"
           fi
 
+      # 2026-12-12 作り置きの開発用の証明書（Secrets にあれば）をキーチェーンに入れる。
+      #  入れておくと、アーカイブのたびに Apple で証明書を作って最後に失効させることがなくなり、
+      #  「Your Certificate Has Been Revoked」のメールが止まる。Secrets が無ければ今までどおり（作って片づける）
+      - name: 作り置きの開発用の証明書を入れる
+        if: env.HAS_ASC == 'true' && env.ASC_UNUSABLE != 'true'
+        env:
+          CI_DEV_CERT_P12: ${{ secrets.CI_DEV_CERT_P12 }}
+          CI_DEV_CERT_PASSWORD: ${{ secrets.CI_DEV_CERT_PASSWORD }}
+        run: |
+          if [ -z "$CI_DEV_CERT_P12" ]; then
+            echo "作り置きの証明書（CI_DEV_CERT_P12）は未設定。今までどおり、この CI で作って最後に片づけます"
+            exit 0
+          fi
+          kc="$RUNNER_TEMP/ci-sign.keychain-db"
+          kcpass=$(openssl rand -hex 16)
+          printf '%s' "$CI_DEV_CERT_P12" | tr -d ' \r\n' | base64 --decode > "$RUNNER_TEMP/ci_dev.p12"
+          security create-keychain -p "$kcpass" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kcpass" "$kc"
+          if ! security import "$RUNNER_TEMP/ci_dev.p12" -k "$kc" -P "$CI_DEV_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security; then
+            rm -f "$RUNNER_TEMP/ci_dev.p12"
+            echo "::warning::作り置きの証明書を読めませんでした（パスワードか書き出し方の違い）。今回は今までどおり作って片づけます"
+            exit 0
+          fi
+          rm -f "$RUNNER_TEMP/ci_dev.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kcpass" "$kc" > /dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          serial=$(security find-certificate -c "Apple Development" -p "$kc" | openssl x509 -noout -serial | cut -d= -f2)
+          if [ -z "$serial" ]; then
+            echo "::warning::作り置きの証明書が Apple Development ではありません。今回は今までどおり作って片づけます"
+            exit 0
+          fi
+          # asc.py はこの番号の証明書を片づけない（cleanup-certs・revoke-own-cert のどちらでも）
+          echo "KEEP_CERT_SERIAL=$serial" >> "$GITHUB_ENV"
+          echo "作り置きの開発用の証明書を入れました（$(security find-certificate -c "Apple Development" -p "$kc" | openssl x509 -noout -enddate)）"
+
       - name: 使い終わった開発用の証明書を片づける
         if: env.HAS_ASC == 'true' && env.ASC_UNUSABLE != 'true'
         env:
